@@ -150,6 +150,15 @@ public final class StreamChatConfig {
         return colorPreset == PRESETS.length - 1 ? customColor : COLORS[colorPreset];
     }
 
+    public int accentColor() {
+        switch (colorPreset) {
+            case 1: return 0xFF628CFF;
+            case 2: return 0xFFFF3B55;
+            case 3: return customColor;
+            default: return 0xFF00F2EA;
+        }
+    }
+
     public String colorPresetName() {
         return PRESETS[colorPreset];
     }
