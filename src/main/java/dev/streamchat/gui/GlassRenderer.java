@@ -2,6 +2,8 @@ package dev.streamchat.gui;
 
 import org.lwjgl.opengl.GL11;
 
+import java.awt.Color;
+
 public final class GlassRenderer {
     private GlassRenderer() {
     }
@@ -26,6 +28,18 @@ public final class GlassRenderer {
 
     public static int withAlpha(int color, int alpha) {
         return (Math.max(0, Math.min(255, alpha)) << 24) | (color & 0x00FFFFFF);
+    }
+
+    public static void drawHueSpectrum(float x, float y, float width, float height, int segments) {
+        if (width <= 0.0F || height <= 0.0F || segments <= 0) {
+            return;
+        }
+        float segmentWidth = width / segments;
+        for (int index = 0; index < segments; index++) {
+            int color = Color.HSBtoRGB((float) index / segments, 1.0F, 1.0F);
+            drawRoundedRect(x + index * segmentWidth, y, segmentWidth + 0.5F, height,
+                    0.0F, 0xFF000000 | (color & 0x00FFFFFF));
+        }
     }
 
     private static void drawShape(float x, float y, float width, float height,

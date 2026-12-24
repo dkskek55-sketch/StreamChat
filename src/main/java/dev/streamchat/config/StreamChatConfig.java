@@ -12,8 +12,15 @@ import java.nio.charset.StandardCharsets;
 import java.util.Properties;
 
 public final class StreamChatConfig {
-    private static final String[] PRESETS = {"Черный", "Темно-синий", "Красный", "Свой"};
-    private static final int[] COLORS = {0xFF080B12, 0xFF071A35, 0xFF3A080D};
+    private static final String[] PRESETS = {
+            "Черный неон", "Темно-синий", "Киберпанк", "Рубиновый", "Изумрудный", "Стекло"
+    };
+    private static final int[] BACKGROUNDS = {
+            0xFF080B12, 0xFF071A35, 0xFF180A2A, 0xFF26080F, 0xFF071E18, 0xFF101A28
+    };
+    private static final int[] ACCENTS = {
+            0xFF00F2EA, 0xFF628CFF, 0xFFC850FF, 0xFFFF3158, 0xFF37F0A3, 0xFF00F2EA
+    };
 
     public String tiktokChannel = "";
     public String twitchChannel = "";
@@ -30,8 +37,15 @@ public final class StreamChatConfig {
     public int backgroundAlpha = 68;
     public int highlight = 45;
     public int customColor = 0xFF080B12;
+    public int neonColor = 0xFF00F2EA;
     public int colorPreset;
     public float hudScale = 1.0F;
+    public int hudWidth = 270;
+    public int lineSpacing;
+    public int cornerRadius = 10;
+    public boolean customFont;
+    public boolean usernameBold;
+    public boolean messageBold;
 
     private final File file;
 
@@ -70,14 +84,37 @@ public final class StreamChatConfig {
         openSettingsKey = integer(properties, "key.settings", openSettingsKey, 1, 255);
         hudX = integer(properties, "hud.x", hudX, 0, 10000);
         hudY = integer(properties, "hud.y", hudY, 0, 10000);
-        messageLimit = integer(properties, "hud.messages", messageLimit, 3, 15);
+        messageLimit = integer(properties, "hud.messages", messageLimit, 3, 25);
         fadeSeconds = integer(properties, "hud.fadeSeconds", fadeSeconds, 3, 300);
         backgroundAlpha = integer(properties, "hud.alpha", backgroundAlpha, 0, 100);
         highlight = integer(properties, "hud.highlight", highlight, 0, 100);
         customColor = parseInteger(properties, "hud.customColor", customColor);
+        neonColor = parseInteger(properties, "hud.neonColor", neonColor);
         colorPreset = integer(properties, "hud.colorPreset", colorPreset, 0, PRESETS.length - 1);
+        if (!properties.containsKey("hud.neonColor")) {
+            int legacyPreset = parseInteger(properties, "hud.colorPreset", 0);
+            if (legacyPreset == 1) {
+                customColor = BACKGROUNDS[1];
+                neonColor = ACCENTS[1];
+            } else if (legacyPreset == 2) {
+                customColor = BACKGROUNDS[3];
+                neonColor = ACCENTS[3];
+            } else if (legacyPreset == 3) {
+                neonColor = customColor;
+            } else {
+                customColor = BACKGROUNDS[0];
+                neonColor = ACCENTS[0];
+            }
+            colorPreset = Math.max(0, Math.min(PRESETS.length - 1, legacyPreset));
+        }
+        hudWidth = integer(properties, "hud.width", hudWidth, 150, 600);
+        lineSpacing = integer(properties, "hud.lineSpacing", lineSpacing, 0, 10);
+        cornerRadius = integer(properties, "hud.cornerRadius", cornerRadius, 0, 20);
+        customFont = bool(properties, "hud.customFont", customFont);
+        usernameBold = bool(properties, "hud.usernameBold", usernameBold);
+        messageBold = bool(properties, "hud.messageBold", messageBold);
         try {
-            hudScale = Math.max(0.6F, Math.min(1.8F,
+            hudScale = Math.max(0.5F, Math.min(2.5F,
                     Float.parseFloat(properties.getProperty("hud.scale", Float.toString(hudScale)))));
         } catch (NumberFormatException exception) {
             hudScale = 1.0F;
@@ -101,8 +138,15 @@ public final class StreamChatConfig {
         properties.setProperty("hud.alpha", Integer.toString(backgroundAlpha));
         properties.setProperty("hud.highlight", Integer.toString(highlight));
         properties.setProperty("hud.customColor", Integer.toString(customColor));
+        properties.setProperty("hud.neonColor", Integer.toString(neonColor));
         properties.setProperty("hud.colorPreset", Integer.toString(colorPreset));
         properties.setProperty("hud.scale", Float.toString(hudScale));
+        properties.setProperty("hud.width", Integer.toString(hudWidth));
+        properties.setProperty("hud.lineSpacing", Integer.toString(lineSpacing));
+        properties.setProperty("hud.cornerRadius", Integer.toString(cornerRadius));
+        properties.setProperty("hud.customFont", Boolean.toString(customFont));
+        properties.setProperty("hud.usernameBold", Boolean.toString(usernameBold));
+        properties.setProperty("hud.messageBold", Boolean.toString(messageBold));
         try (OutputStreamWriter writer = new OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8)) {
             properties.store(writer, "StreamChat settings");
         } catch (Exception exception) {
@@ -147,20 +191,51 @@ public final class StreamChatConfig {
     }
 
     public int backgroundColor() {
-        return colorPreset == PRESETS.length - 1 ? customColor : COLORS[colorPreset];
+        return customColor;
     }
 
     public int accentColor() {
-        switch (colorPreset) {
-            case 1: return 0xFF628CFF;
-            case 2: return 0xFFFF3B55;
-            case 3: return customColor;
-            default: return 0xFF00F2EA;
-        }
+        return neonColor;
     }
 
     public String colorPresetName() {
         return PRESETS[colorPreset];
+    }
+
+    public static int colorPresetCount() {
+        return PRESETS.length;
+    }
+
+    public static String colorPresetName(int index) {
+        return PRESETS[index];
+    }
+
+    public static int colorPresetBackground(int index) {
+        return BACKGROUNDS[index];
+    }
+
+    public static int colorPresetAccent(int index) {
+        return ACCENTS[index];
+    }
+
+    public void selectColorPreset(int index) {
+        int preset = Math.max(0, Math.min(PRESETS.length - 1, index));
+        colorPreset = preset;
+        customColor = BACKGROUNDS[preset];
+        neonColor = ACCENTS[preset];
+        if (preset == PRESETS.length - 1) {
+            backgroundAlpha = 38;
+        }
+    }
+
+    public void setCustomBackground(int color) {
+        customColor = 0xFF000000 | (color & 0x00FFFFFF);
+        colorPreset = 0;
+    }
+
+    public void setCustomNeon(int color) {
+        neonColor = 0xFF000000 | (color & 0x00FFFFFF);
+        colorPreset = 0;
     }
 
     private static boolean bool(Properties properties, String key, boolean fallback) {
