@@ -35,7 +35,7 @@ public final class StreamChatManager implements AutoCloseable {
         }
     }
 
-    public void connect(ChatPlatform platform, String input) {
+    public synchronized void connect(ChatPlatform platform, String input) {
         disconnect(platform);
         String channel = ChannelParser.parse(platform, input);
         if (channel.isEmpty()) {
@@ -67,31 +67,25 @@ public final class StreamChatManager implements AutoCloseable {
                 try {
                     connection.start();
                     if (connections.get(platform) == connection && connection.status() != null) {
-                        setStatus(platform, connection.status());
+                        setStatus(platform, connection, connection.status());
                     }
                 } catch (Exception exception) {
                     if (connections.get(platform) == connection) {
-                        setStatus(platform, "Ошибка: " + shortMessage(exception));
+                        String detail = exception.getClass().getSimpleName() + ": " + shortMessage(exception);
+                        setStatus(platform, connection, "Ошибка: " + shortMessage(exception));
                         dev.streamchat.StreamChatMod.LOGGER.warn("Unable to connect to {}", platform, exception);
+                        dev.streamchat.StreamChatMod.sendGameMessage(
+                                "\u00a7c[StreamChat] " + platform.name() + ": " + detail);
                     }
                 }
             }
         });
     }
 
-    public void disconnect(ChatPlatform platform) {
+    public synchronized void disconnect(ChatPlatform platform) {
         PlatformConnection connection = connections.remove(platform);
         if (connection != null) {
-            if (workers.isShutdown()) {
-                connection.close();
-            } else {
-                workers.execute(new Runnable() {
-                    @Override
-                    public void run() {
-                        connection.close();
-                    }
-                });
-            }
+            connection.close();
         }
         setStatus(platform, "Отключено");
     }
@@ -110,6 +104,16 @@ public final class StreamChatManager implements AutoCloseable {
 
     public void setStatus(ChatPlatform platform, String status) {
         statuses.put(platform, status);
+    }
+
+    public void setStatus(ChatPlatform platform, PlatformConnection connection, String status) {
+        if (connections.get(platform) == connection) {
+            setStatus(platform, status);
+        }
+    }
+
+    public boolean isCurrent(ChatPlatform platform, PlatformConnection connection) {
+        return connections.get(platform) == connection;
     }
 
     public void addMessage(ChatPlatform platform, String username, String text) {

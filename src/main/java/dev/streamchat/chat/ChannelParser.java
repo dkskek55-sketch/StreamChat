@@ -1,6 +1,8 @@
 package dev.streamchat.chat;
 
 import java.net.URI;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -33,21 +35,23 @@ public final class ChannelParser {
                 String path = uri.getPath() == null ? "" : uri.getPath();
                 switch (platform) {
                     case TIKTOK:
-                        if (!host.toLowerCase().contains("tiktok.com")) {
+                        if (!isDomain(host, "tiktok.com")) {
                             return "";
                         }
                         return capture(TIKTOK, path);
                     case TWITCH:
-                        if (!host.toLowerCase().contains("twitch.tv")) {
+                        if (!isDomain(host, "twitch.tv")) {
                             return "";
                         }
                         return capture(TWITCH, path);
                     case YOUTUBE:
-                        if (!host.toLowerCase().contains("youtube.com") && !host.equalsIgnoreCase("youtu.be")) {
+                        if (!isDomain(host, "youtube.com") && !host.equalsIgnoreCase("youtu.be")) {
                             return "";
                         }
                         if (host.equalsIgnoreCase("youtu.be")) {
-                            return validVideoId(path.replace("/", ""));
+                            String shortVideoId = path.startsWith("/") ? path.substring(1) : path;
+                            int nextSlash = shortVideoId.indexOf('/');
+                            return validVideoId(nextSlash < 0 ? shortVideoId : shortVideoId.substring(0, nextSlash));
                         }
                         if (path.equals("/watch")) {
                             String query = uri.getQuery();
@@ -55,7 +59,7 @@ public final class ChannelParser {
                                 for (String pair : query.split("&")) {
                                     String[] parts = pair.split("=", 2);
                                     if (parts.length == 2 && parts[0].equals("v")) {
-                                        return validVideoId(parts[1]);
+                                        return validVideoId(decodeQueryValue(parts[1]));
                                     }
                                 }
                             }
@@ -87,5 +91,18 @@ public final class ChannelParser {
 
     private static String validVideoId(String value) {
         return YOUTUBE_ID.matcher(value).matches() ? value : "";
+    }
+
+    private static boolean isDomain(String host, String domain) {
+        String normalized = host.toLowerCase();
+        return normalized.equals(domain) || normalized.endsWith("." + domain);
+    }
+
+    private static String decodeQueryValue(String value) {
+        try {
+            return URLDecoder.decode(value, StandardCharsets.UTF_8.name());
+        } catch (java.io.UnsupportedEncodingException exception) {
+            throw new IllegalStateException("UTF-8 is unavailable", exception);
+        }
     }
 }

@@ -6,6 +6,7 @@ import dev.streamchat.config.StreamChatConfig;
 import dev.streamchat.gui.StreamChatScreen;
 import net.fabricmc.api.ClientModInitializer;
 import net.minecraft.client.Minecraft;
+import net.minecraft.text.LiteralText;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.input.Keyboard;
@@ -44,6 +45,15 @@ public final class StreamChatMod implements ClientModInitializer {
             return false;
         }
         return INSTANCE.handleChatCommand(message);
+    }
+
+    public static void sendGameMessage(String formattedMessage) {
+        Minecraft client = Minecraft.getInstance();
+        client.executeTask(() -> {
+            if (client.player != null) {
+                client.player.sendMessage(new LiteralText(formattedMessage));
+            }
+        });
     }
 
     public void shutdown() {

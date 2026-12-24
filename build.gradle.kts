@@ -29,7 +29,6 @@ dependencies {
     shade("com.github.jwdeveloper.TikTok-Live-Java:Client:${property("tiktok_live_version")}") {
         isTransitive = true
     }
-    shade("org.java-websocket:Java-WebSocket:1.5.5")
 }
 
 java {
@@ -53,12 +52,7 @@ tasks.shadowJar {
     archiveClassifier.set("dev-shadow")
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     relocate("com.google.gson", "dev.streamchat.shadow.gson")
-    relocate("com.google.protobuf", "dev.streamchat.shadow.protobuf")
-    relocate("org.java_websocket", "dev.streamchat.shadow.websocket")
-    relocate("org.slf4j", "dev.streamchat.shadow.slf4j")
-    relocate("io.github.jwdeveloper", "dev.streamchat.shadow.tiktok")
-    relocate("com.github.jwdeveloper", "dev.streamchat.shadow.tiktoklegacy")
-    relocate("io.github.dependance", "dev.streamchat.shadow.dependance")
+    mergeServiceFiles()
 }
 
 tasks.remapJar {

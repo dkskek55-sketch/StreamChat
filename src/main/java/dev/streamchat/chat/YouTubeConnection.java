@@ -22,6 +22,8 @@ public final class YouTubeConnection implements PlatformConnection {
     private volatile boolean running;
     private volatile boolean closed;
     private volatile String status = "Подключение...";
+    private volatile Thread workerThread;
+    private volatile HttpURLConnection activeRequest;
 
     public YouTubeConnection(String videoId, StreamChatManager manager) {
         this.videoId = videoId;
@@ -31,41 +33,48 @@ public final class YouTubeConnection implements PlatformConnection {
     @Override
     public void start() throws Exception {
         running = !closed;
-        String html = requestText("https://www.youtube.com/watch?v=" + videoId, null);
-        String apiKey = match(API_KEY, html);
-        String version = match(CLIENT_VERSION, html);
-        JsonObject page = parseInitialData(html);
-        String continuation = findInitialContinuation(page);
-        if (!running) {
-            return;
-        }
-        if (apiKey.isEmpty() || continuation.isEmpty()) {
-            throw new IllegalStateException("Трансляция не предоставляет live chat");
-        }
-        if (version.isEmpty()) {
-            version = "2.20250101.00.00";
-        }
-        manager.setStatus(ChatPlatform.YOUTUBE, "Подключено");
-        status = "Подключено";
-
-        while (running && continuation.length() > 0) {
-            JsonObject body = new JsonObject();
-            JsonObject context = new JsonObject();
-            JsonObject client = new JsonObject();
-            client.addProperty("clientName", "WEB");
-            client.addProperty("clientVersion", version);
-            context.add("client", client);
-            body.add("context", context);
-            body.addProperty("continuation", continuation);
-            JsonObject response = new JsonParser().parse(requestText(
-                    "https://www.youtube.com/youtubei/v1/live_chat/get_live_chat?key=" + apiKey,
-                    body.toString())).getAsJsonObject();
-            extractMessages(response);
-            continuation = findNextContinuation(response);
-            if (continuation.isEmpty()) {
-                throw new IllegalStateException("YouTube не вернул следующий токен чата");
+        workerThread = Thread.currentThread();
+        try {
+            String html = requestText("https://www.youtube.com/watch?v=" + videoId, null);
+            String apiKey = match(API_KEY, html);
+            String version = match(CLIENT_VERSION, html);
+            JsonObject page = parseInitialData(html);
+            String continuation = findInitialContinuation(page);
+            if (!running) {
+                return;
             }
-            Thread.sleep(findPollDelay(response));
+            if (apiKey.isEmpty() || continuation.isEmpty()) {
+                throw new IllegalStateException("Стрим оффлайн или live chat отключён");
+            }
+            if (version.isEmpty()) {
+                version = "2.20250101.00.00";
+            }
+            status = "Подключено";
+            manager.setStatus(ChatPlatform.YOUTUBE, this, status);
+
+            while (running && continuation.length() > 0) {
+                JsonObject body = new JsonObject();
+                JsonObject context = new JsonObject();
+                JsonObject client = new JsonObject();
+                client.addProperty("clientName", "WEB");
+                client.addProperty("clientVersion", version);
+                context.add("client", client);
+                body.add("context", context);
+                body.addProperty("continuation", continuation);
+                JsonObject response = new JsonParser().parse(requestText(
+                        "https://www.youtube.com/youtubei/v1/live_chat/get_live_chat?key=" + apiKey,
+                        body.toString())).getAsJsonObject();
+                extractMessages(response);
+                continuation = findNextContinuation(response);
+                if (continuation.isEmpty()) {
+                    throw new IllegalStateException("YouTube не вернул следующий токен чата");
+                }
+                Thread.sleep(findPollDelay(response));
+            }
+        } finally {
+            if (workerThread == Thread.currentThread()) {
+                workerThread = null;
+            }
         }
     }
 
@@ -88,6 +97,9 @@ public final class YouTubeConnection implements PlatformConnection {
     }
 
     private void addRenderedMessage(JsonObject renderer) {
+        if (!running || !manager.isCurrent(ChatPlatform.YOUTUBE, this)) {
+            return;
+        }
         String author = simpleText(renderer.get("authorName"));
         String message = text(renderer.get("message"));
         if (!message.isEmpty()) {
@@ -221,42 +233,47 @@ public final class YouTubeConnection implements PlatformConnection {
         return matcher.find() ? matcher.group(1) : "";
     }
 
-    private static String requestText(String address, String body) throws Exception {
+    private String requestText(String address, String body) throws Exception {
         HttpURLConnection connection = (HttpURLConnection) new URL(address).openConnection();
-        connection.setConnectTimeout(12000);
-        connection.setReadTimeout(20000);
-        connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36");
-        connection.setRequestProperty("Accept-Language", "en-US,en;q=0.9");
-        if (body != null) {
-            connection.setRequestMethod("POST");
-            connection.setDoOutput(true);
-            connection.setRequestProperty("Content-Type", "application/json");
-            connection.setRequestProperty("Origin", "https://www.youtube.com");
-            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-            OutputStream output = connection.getOutputStream();
-            try {
-                output.write(bytes);
-            } finally {
-                output.close();
-            }
-        }
-        InputStream input = connection.getResponseCode() >= 400
-                ? connection.getErrorStream() : connection.getInputStream();
-        if (input == null) {
-            throw new IllegalStateException("YouTube request failed with HTTP " + connection.getResponseCode());
-        }
-        ByteArrayOutputStream output = new ByteArrayOutputStream();
-        byte[] buffer = new byte[8192];
-        int count;
+        activeRequest = connection;
         try {
-            while ((count = input.read(buffer)) != -1) {
-                output.write(buffer, 0, count);
+            if (!running) {
+                throw new InterruptedException("YouTube connection was closed");
             }
+            connection.setConnectTimeout(12000);
+            connection.setReadTimeout(20000);
+            connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36");
+            connection.setRequestProperty("Accept-Language", "en-US,en;q=0.9");
+            if (body != null) {
+                connection.setRequestMethod("POST");
+                connection.setDoOutput(true);
+                connection.setRequestProperty("Content-Type", "application/json");
+                connection.setRequestProperty("Origin", "https://www.youtube.com");
+                byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+                try (OutputStream output = connection.getOutputStream()) {
+                    output.write(bytes);
+                }
+            }
+            InputStream responseStream = connection.getResponseCode() >= 400
+                    ? connection.getErrorStream() : connection.getInputStream();
+            if (responseStream == null) {
+                throw new IllegalStateException("YouTube request failed with HTTP " + connection.getResponseCode());
+            }
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            try (InputStream input = responseStream) {
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    output.write(buffer, 0, count);
+                }
+            }
+            return new String(output.toByteArray(), StandardCharsets.UTF_8);
         } finally {
-            input.close();
             connection.disconnect();
+            if (activeRequest == connection) {
+                activeRequest = null;
+            }
         }
-        return new String(output.toByteArray(), StandardCharsets.UTF_8);
     }
 
     @Override
@@ -264,7 +281,15 @@ public final class YouTubeConnection implements PlatformConnection {
         closed = true;
         running = false;
         status = "Отключено";
-        manager.setStatus(ChatPlatform.YOUTUBE, status);
+        manager.setStatus(ChatPlatform.YOUTUBE, this, status);
+        HttpURLConnection request = activeRequest;
+        if (request != null) {
+            request.disconnect();
+        }
+        Thread thread = workerThread;
+        if (thread != null) {
+            thread.interrupt();
+        }
     }
 
     @Override

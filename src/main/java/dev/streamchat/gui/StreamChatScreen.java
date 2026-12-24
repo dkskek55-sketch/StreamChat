@@ -1,6 +1,7 @@
 package dev.streamchat.gui;
 
 import dev.streamchat.StreamChatMod;
+import dev.streamchat.chat.ChannelParser;
 import dev.streamchat.chat.ChatPlatform;
 import dev.streamchat.hud.StreamChatHud;
 import net.minecraft.client.Minecraft;
@@ -639,9 +640,31 @@ public final class StreamChatScreen extends Screen {
 
     private void connectPlatform(ChatPlatform platform) {
         saveInputs();
+        int index = platform.ordinal();
+        String input = inputs[index].trim();
+        StreamChatMod.CONFIG.setChannel(platform, input);
+        String channel = ChannelParser.parse(platform, input);
+        if (channel.isEmpty()) {
+            StreamChatMod.CHAT.setStatus(platform, "Неверный адрес канала");
+            StreamChatMod.CONFIG.save();
+            StreamChatMod.sendGameMessage("\u00a7c[StreamChat] Неверный адрес канала: " + platformLabel(platform));
+            return;
+        }
+        inputs[index] = channel;
+        StreamChatMod.CONFIG.setChannel(platform, channel);
         StreamChatMod.CONFIG.setEnabled(platform, true);
-        StreamChatMod.CHAT.connect(platform, inputs[platform.ordinal()]);
         StreamChatMod.CONFIG.save();
+        StreamChatMod.sendGameMessage("\u00a7e[StreamChat] Подключаюсь к " + platformLabel(platform) + "...");
+        StreamChatMod.CHAT.connect(platform, channel);
+    }
+
+    private static String platformLabel(ChatPlatform platform) {
+        switch (platform) {
+            case TIKTOK: return "TikTok";
+            case TWITCH: return "Twitch";
+            case YOUTUBE: return "YouTube";
+            default: throw new IllegalArgumentException("Unknown platform " + platform);
+        }
     }
 
     private void pasteChannel(int inputIndex) {
