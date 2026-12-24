@@ -31,9 +31,9 @@ change or restrict it at any time.
 
 ### OneConfig limitation
 
-OneConfig's published Minecraft 1.8.9 artifact is the Forge build
-(`oneconfig-1.8.9-forge`); there is no published 1.8.9 Fabric/Ornithe artifact.
-Ornithe is a Fabric-loader ecosystem, so loading the Forge OneConfig artifact
+OneConfig's published Minecraft 1.8.9 artifact is the Fabric build
+(`oneconfig-1.8.fabric`); there is no published 1.8.9 Fabric/Ornithe artifact.
+Ornithe is a Fabric-loader ecosystem, so loading the Fabric OneConfig artifact
 or extending its `BasicHud` is not a compatible option. This project therefore
 provides the requested settings and movable HUD natively for Ornithe rather
 than shipping a jar that cannot load. The `I` key and client commands provide
