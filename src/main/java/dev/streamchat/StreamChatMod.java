@@ -28,6 +28,9 @@ public final class StreamChatMod implements ClientModInitializer {
     }
 
     public void onClientTick(Minecraft client) {
+        if (client == null || CONFIG == null) {
+            return;
+        }
         int key = CONFIG.openSettingsKey;
         boolean keyDown = key > 0 && Keyboard.isKeyDown(key);
         if (keyDown && !keyWasDown && client.screen == null) {
@@ -37,6 +40,9 @@ public final class StreamChatMod implements ClientModInitializer {
     }
 
     public boolean handleChatCommand(String message) {
+        if (CHAT == null || CONFIG == null) {
+            return false;
+        }
         return ChatCommand.execute(message, CHAT, CONFIG, Minecraft.getInstance());
     }
 

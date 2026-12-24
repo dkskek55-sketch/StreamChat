@@ -7,8 +7,10 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStreamReader;
+import java.io.IOException;
 import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.Properties;
 
 public final class StreamChatConfig {
@@ -58,8 +60,8 @@ public final class StreamChatConfig {
 
     public static StreamChatConfig load() {
         File directory = new File(Minecraft.getInstance().gameDir, "config");
-        if (!directory.isDirectory() && !directory.mkdirs()) {
-            throw new IllegalStateException("Unable to create StreamChat config directory: " + directory);
+        if (!directory.isDirectory() && !directory.mkdirs() && !directory.isDirectory()) {
+            dev.streamchat.StreamChatMod.LOGGER.error("Unable to create StreamChat config directory: {}", directory);
         }
         StreamChatConfig config = new StreamChatConfig(new File(directory, "streamchat.properties"));
         config.read();
@@ -74,8 +76,18 @@ public final class StreamChatConfig {
         Properties properties = new Properties();
         try (InputStreamReader reader = new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8)) {
             properties.load(reader);
-        } catch (Exception exception) {
-            throw new IllegalStateException("Unable to read " + file, exception);
+        } catch (IOException | IllegalArgumentException exception) {
+            dev.streamchat.StreamChatMod.LOGGER.error(
+                    "Unable to read StreamChat config {}; restoring defaults", file, exception);
+            File backup = new File(file.getParentFile(), file.getName() + ".corrupt-" + System.currentTimeMillis());
+            try {
+                Files.move(file.toPath(), backup.toPath());
+            } catch (IOException backupException) {
+                dev.streamchat.StreamChatMod.LOGGER.warn(
+                        "Could not preserve corrupt StreamChat config at {}", backup, backupException);
+            }
+            save();
+            return;
         }
         tiktokChannel = properties.getProperty("tiktok.channel", tiktokChannel);
         twitchChannel = properties.getProperty("twitch.channel", twitchChannel);
@@ -114,8 +126,9 @@ public final class StreamChatConfig {
         backgroundColorCustom = parseInteger(properties, "hud.backgroundColor", legacyColor);
         neonColor = parseInteger(properties, "hud.neonColor", legacyAccent);
         try {
-            hudScale = Math.max(0.6F, Math.min(1.8F,
-                    Float.parseFloat(properties.getProperty("hud.scale", Float.toString(hudScale)))));
+            float loadedScale = Float.parseFloat(properties.getProperty("hud.scale", Float.toString(hudScale)));
+            hudScale = Float.isNaN(loadedScale) || Float.isInfinite(loadedScale)
+                    ? 1.0F : Math.max(0.6F, Math.min(1.8F, loadedScale));
         } catch (NumberFormatException exception) {
             hudScale = 1.0F;
         }
@@ -151,8 +164,8 @@ public final class StreamChatConfig {
         properties.setProperty("hud.neonColor", Integer.toString(neonColor));
         try (OutputStreamWriter writer = new OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8)) {
             properties.store(writer, "StreamChat settings");
-        } catch (Exception exception) {
-            throw new IllegalStateException("Unable to save " + file, exception);
+        } catch (IOException exception) {
+            dev.streamchat.StreamChatMod.LOGGER.error("Unable to save StreamChat config {}", file, exception);
         }
     }
 
@@ -166,10 +179,11 @@ public final class StreamChatConfig {
     }
 
     public void setChannel(ChatPlatform platform, String channel) {
+        String safeChannel = channel == null ? "" : channel;
         switch (platform) {
-            case TIKTOK: tiktokChannel = channel; break;
-            case TWITCH: twitchChannel = channel; break;
-            case YOUTUBE: youtubeChannel = channel; break;
+            case TIKTOK: tiktokChannel = safeChannel; break;
+            case TWITCH: twitchChannel = safeChannel; break;
+            case YOUTUBE: youtubeChannel = safeChannel; break;
             default: throw new IllegalArgumentException("Unknown platform " + platform);
         }
     }
@@ -206,7 +220,16 @@ public final class StreamChatConfig {
 
     private static boolean bool(Properties properties, String key, boolean fallback) {
         String value = properties.getProperty(key);
-        return value == null ? fallback : Boolean.parseBoolean(value);
+        if (value == null) {
+            return fallback;
+        }
+        if ("true".equalsIgnoreCase(value)) {
+            return true;
+        }
+        if ("false".equalsIgnoreCase(value)) {
+            return false;
+        }
+        return fallback;
     }
 
     private static int parseInteger(Properties properties, String key, int fallback) {

@@ -10,7 +10,8 @@ public final class ChatCommand {
 
     public static boolean execute(String message, StreamChatManager manager,
                                   StreamChatConfig config, Minecraft client) {
-        if (message == null || !message.startsWith("/streamchat")) {
+        if (message == null || (!message.equals("/streamchat") && !message.startsWith("/streamchat "))
+                || manager == null || config == null) {
             return false;
         }
         String[] arguments = message.trim().split("\\s+", 3);
@@ -36,7 +37,7 @@ public final class ChatCommand {
     }
 
     private static void send(Minecraft client, String message) {
-        if (client.player != null) {
+        if (client != null && client.player != null) {
             client.player.sendMessage(new LiteralText("\u00a7b[StreamChat] \u00a7f" + message));
         }
     }

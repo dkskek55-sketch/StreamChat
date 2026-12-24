@@ -99,7 +99,7 @@ public final class StreamChatScreen extends Screen {
         } else {
             drawTextSettings(left, top, accent);
         }
-        drawPreview(left + 18, top + 361, accent);
+        drawPreview(left + 18, top + 355, accent);
         drawButton(width - 96, 12, 82, 26, "ГОТОВО", accent, accent);
     }
 
@@ -220,8 +220,9 @@ public final class StreamChatScreen extends Screen {
 
     private void drawPreview(int x, int y, int accent) {
         int previewWidth = Math.min(320, StreamChatMod.CONFIG.hudWidth);
-        int previewHeight = Math.max(48,
-                30 + Math.round(14 * StreamChatMod.CONFIG.fontScalePercent / 100.0F));
+        float previewScale = StreamChatMod.CONFIG.fontScalePercent / 100.0F;
+        int lineOffset = Math.max(12, Math.round(13 * previewScale)) + 2;
+        int previewHeight = Math.max(48, 5 + lineOffset + Math.max(12, Math.round(13 * previewScale)) + 7);
         GlassRenderer.drawRoundedRect(x, y, previewWidth, previewHeight, StreamChatMod.CONFIG.cornerRadius,
                 GlassRenderer.withAlpha(StreamChatMod.CONFIG.backgroundColor(),
                         StreamChatMod.CONFIG.backgroundAlpha * 255 / 100));
@@ -229,8 +230,9 @@ public final class StreamChatScreen extends Screen {
                 GlassRenderer.withAlpha(accent, Math.min(190, StreamChatMod.CONFIG.highlight * 2)));
         GlassRenderer.drawRoundedOutline(x, y, previewWidth, previewHeight, StreamChatMod.CONFIG.cornerRadius,
                 GlassRenderer.withAlpha(accent, 180), 1.0F);
-        StreamChatHud.drawPreviewText("StreamChat [TT]", x + 8, y + 7, 0xFFF1F7FF, StreamChatMod.CONFIG.usernameBold);
-        StreamChatHud.drawPreviewText("Пример сообщения", x + 8, y + 24, 0xFFB6C6D9, StreamChatMod.CONFIG.messageBold);
+        StreamChatHud.drawPreviewText("StreamChat [TT]", x + 8, y + 5, 0xFFF1F7FF, StreamChatMod.CONFIG.usernameBold);
+        StreamChatHud.drawPreviewText("Пример сообщения", x + 8, y + 5 + lineOffset,
+                0xFFB6C6D9, StreamChatMod.CONFIG.messageBold);
         textRenderer.drawWithShadow("HUD " + StreamChatMod.CONFIG.hudWidth + "px · перетащите",
                 x + 330, y + 18, 0xFF8997A9);
     }
@@ -448,7 +450,8 @@ public final class StreamChatScreen extends Screen {
             Minecraft.getInstance().openScreen(null);
             return;
         }
-        if (inside(mouseX, mouseY, left + 18, top + 361, Math.min(320, StreamChatMod.CONFIG.hudWidth), 65)) {
+        int previewHeight = previewHeight();
+        if (inside(mouseX, mouseY, left + 18, top + 355, Math.min(320, StreamChatMod.CONFIG.hudWidth), previewHeight)) {
             draggingPreview = true;
             lastDragX = mouseX;
             lastDragY = mouseY;
@@ -559,6 +562,7 @@ public final class StreamChatScreen extends Screen {
         if (draggingPreview) {
             StreamChatMod.CONFIG.hudX = Math.max(0, StreamChatMod.CONFIG.hudX + mouseX - lastDragX);
             StreamChatMod.CONFIG.hudY = Math.max(0, StreamChatMod.CONFIG.hudY + mouseY - lastDragY);
+            StreamChatHud.clampHudPosition(width, height);
             lastDragX = mouseX;
             lastDragY = mouseY;
         } else if (draggingSlider != null) {
@@ -587,9 +591,11 @@ public final class StreamChatScreen extends Screen {
             if (keyCode == Keyboard.KEY_ESCAPE) {
                 waitingForKey = false;
             } else {
-                StreamChatMod.CONFIG.openSettingsKey = keyCode;
+                if (keyCode > 0 && keyCode <= 255) {
+                    StreamChatMod.CONFIG.openSettingsKey = keyCode;
+                    StreamChatMod.CONFIG.save();
+                }
                 waitingForKey = false;
-                StreamChatMod.CONFIG.save();
             }
             return;
         }
@@ -665,6 +671,12 @@ public final class StreamChatScreen extends Screen {
             case YOUTUBE: return "YouTube";
             default: throw new IllegalArgumentException("Unknown platform " + platform);
         }
+    }
+
+    private int previewHeight() {
+        float previewScale = StreamChatMod.CONFIG.fontScalePercent / 100.0F;
+        int lineOffset = Math.max(12, Math.round(13 * previewScale)) + 2;
+        return Math.max(48, 5 + lineOffset + Math.max(12, Math.round(13 * previewScale)) + 7);
     }
 
     private void pasteChannel(int inputIndex) {

@@ -7,6 +7,7 @@ import dev.streamchat.config.StreamChatConfig;
 import dev.streamchat.gui.GlassRenderer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.render.TextRenderer;
+import net.minecraft.client.render.Window;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.BufferUtils;
@@ -18,6 +19,7 @@ import java.awt.image.BufferedImage;
 import java.awt.font.FontRenderContext;
 import java.awt.geom.AffineTransform;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -35,25 +37,83 @@ public final class StreamChatHud {
         if (StreamChatMod.INSTANCE == null || StreamChatMod.CONFIG == null || StreamChatMod.CHAT == null) {
             return;
         }
+        Minecraft client = Minecraft.getInstance();
+        if (client == null || client.player == null || client.world == null || client.textRenderer == null) {
+            return;
+        }
         StreamChatConfig config = StreamChatMod.CONFIG;
         if (!config.hudEnabled) {
             return;
         }
         List<ChatMessage> allMessages = StreamChatMod.CHAT.messages();
-        int now = (int) (System.currentTimeMillis() / 1000L);
-        int limit = config.messageLimit;
-        int width = config.hudWidth;
-        float textScale = config.fontScalePercent / 100.0F;
+        long now = System.currentTimeMillis() / 1000L;
+        int limit = Math.max(3, Math.min(25, config.messageLimit));
+        float textScale = Math.max(0.5F, Math.min(2.5F, config.fontScalePercent / 100.0F));
+        int lineSpacing = Math.max(0, Math.min(10, config.lineSpacing));
+        int fadeSeconds = Math.max(3, Math.min(300, config.fadeSeconds));
+        float scale = Float.isNaN(config.hudScale) || Float.isInfinite(config.hudScale)
+                ? 1.0F : Math.max(0.6F, Math.min(1.8F, config.hudScale));
+        Window window = new Window(client);
+        int screenWidth = Math.max(1, (int) Math.ceil(window.getScaledWidth()));
+        int screenHeight = Math.max(1, (int) Math.ceil(window.getScaledHeight()));
+        int width = Math.min(Math.max(1, Math.min(600, config.hudWidth)),
+                Math.max(1, (int) (screenWidth / scale)));
         int headerHeight = Math.max(HEADER_HEIGHT, Math.round(16.0F * textScale) + 7);
-        int lineHeight = Math.max(9, Math.round(12.0F * textScale)) + config.lineSpacing;
-        int panelHeight = headerHeight + Math.max(1, Math.min(limit, allMessages.size())) * (lineHeight + 5) + 9;
-        float scale = config.hudScale;
+        int lineHeight = Math.max(9, Math.round(12.0F * textScale)) + lineSpacing;
+        int lineAdvance = lineHeight + 5;
+        int maxLineCount = Math.max(1,
+                (int) (screenHeight / scale - headerHeight - 9) / lineAdvance);
         int accent = config.accentColor();
         int glowAlpha = Math.min(190, config.highlight * 2);
+        TextRenderer renderer = client.textRenderer;
+        List<RenderedMessage> visibleMessages = new ArrayList<RenderedMessage>();
+        int remainingLines = maxLineCount;
+        int renderedMessages = 0;
+        int availableWidth = Math.max(1, width - 61);
+        int separatorWidth = textWidth(": ", config.messageBold, config, renderer, textScale);
+        int nameLimit = Math.max(1, availableWidth - separatorWidth);
+        int continuationWidth = availableWidth;
+        for (int index = allMessages.size() - 1;
+             index >= 0 && renderedMessages < limit && remainingLines > 0; index--) {
+            ChatMessage message = allMessages.get(index);
+            long age = Math.max(0L, now - message.receivedAt / 1000L);
+            if (age >= fadeSeconds) {
+                continue;
+            }
+            int fade = Math.max(40, 255 - (int) (age * 210L / fadeSeconds));
+            String username = trim(message.username, nameLimit, config.customFont,
+                    config.usernameBold, renderer, textScale);
+            int usernameWidth = textWidth(username, config.usernameBold, config, renderer, textScale);
+            int firstLineWidth = Math.max(1, availableWidth - usernameWidth - separatorWidth);
+            List<String> lines = wrap(message.text, firstLineWidth, continuationWidth,
+                    config.messageBold, config, renderer, textScale);
+            boolean truncated = lines.size() > remainingLines;
+            if (truncated) {
+                lines = new ArrayList<String>(lines.subList(0, remainingLines));
+                int finalLineWidth = lines.size() == 1 ? firstLineWidth : continuationWidth;
+                int finalIndex = lines.size() - 1;
+                lines.set(finalIndex, trim(lines.get(finalIndex) + "...", finalLineWidth,
+                        config.customFont, config.messageBold, renderer, textScale));
+            }
+            visibleMessages.add(new RenderedMessage(message, username, lines, fade));
+            remainingLines -= lines.size();
+            renderedMessages++;
+        }
+        int usedLines = maxLineCount - remainingLines;
+        if (visibleMessages.isEmpty()) {
+            usedLines = 1;
+        }
+        int panelHeight = headerHeight + usedLines * lineAdvance + 9;
+        int hudX = Math.max(0, Math.min(config.hudX,
+                screenWidth - Math.round(width * scale)));
+        int hudY = Math.max(0, Math.min(config.hudY,
+                screenHeight - Math.round(panelHeight * scale)));
+        config.hudX = hudX;
+        config.hudY = hudY;
         GL11.glPushAttrib(GL11.GL_ENABLE_BIT | GL11.GL_COLOR_BUFFER_BIT | GL11.GL_CURRENT_BIT
                 | GL11.GL_LINE_BIT | GL11.GL_HINT_BIT | GL11.GL_TEXTURE_BIT);
         GL11.glPushMatrix();
-        GL11.glTranslatef(config.hudX, config.hudY, 0.0F);
+        GL11.glTranslatef(hudX, hudY, 0.0F);
         GL11.glScalef(scale, scale, 1.0F);
 
         float radius = Math.min(config.cornerRadius, Math.min(width, panelHeight) / 2.0F);
@@ -71,45 +131,100 @@ public final class StreamChatHud {
                 GlassRenderer.withAlpha(accent, glowAlpha), 1.0F);
         GlassRenderer.drawRoundedRect(8, headerHeight, width - 16, 1, 1, 0x35FFFFFF);
 
-        Minecraft client = Minecraft.getInstance();
-        TextRenderer renderer = client.textRenderer;
         drawText("STREAMCHAT", 9, 7, 0xFFF1F7FF, false, config, renderer, textScale);
         String summary = connectionSummary();
         drawText(summary, width - textWidth(summary, false, config, renderer, textScale) - 9, 7,
                 accent, false, config, renderer, textScale);
         int y = headerHeight + 5;
-        int rendered = 0;
-        for (int index = allMessages.size() - 1; index >= 0 && rendered < limit; index--) {
-            ChatMessage message = allMessages.get(index);
-            int age = now - (int) (message.receivedAt / 1000L);
-            if (age >= config.fadeSeconds) {
-                continue;
-            }
-            int fade = Math.max(40, 255 - (age * 210 / config.fadeSeconds));
-            int foreground = (fade << 24) | 0x00FFFFFF;
-            int badgeColor = (fade << 24) | (message.platform.color & 0x00FFFFFF);
-            int available = width - 61;
-            String username = trim(message.username, available,
-                    config.customFont, config.usernameBold, renderer, textScale);
-            int usernameWidth = textWidth(username, config.usernameBold, config, renderer, textScale);
-            String content = trim(message.text, Math.max(8, available - usernameWidth),
-                    config.customFont, config.messageBold, renderer, textScale);
+        for (RenderedMessage rendered : visibleMessages) {
+            ChatMessage message = rendered.message;
+            int foreground = (rendered.fade << 24) | 0x00FFFFFF;
+            int badgeColor = (rendered.fade << 24) | (message.platform.color & 0x00FFFFFF);
             GlassRenderer.drawRoundedRect(8, y - 1, 29, 12, 5,
-                    (fade * 46 / 255 << 24) | (message.platform.color & 0x00FFFFFF));
+                    (rendered.fade * 46 / 255 << 24) | (message.platform.color & 0x00FFFFFF));
             renderer.drawWithShadow(message.platform.badge, 10, y + 1, badgeColor);
             int nameX = 43;
-            drawText(username, nameX, y, (fade << 24) | (message.platform.color & 0x00FFFFFF),
+            drawText(rendered.username, nameX, y,
+                    (rendered.fade << 24) | (message.platform.color & 0x00FFFFFF),
                     config.usernameBold, config, renderer, textScale);
-            int contentX = nameX + usernameWidth;
-            drawText(": " + content, contentX, y, foreground, config.messageBold, config, renderer, textScale);
-            y += lineHeight + 5;
-            rendered++;
+            int contentX = nameX + textWidth(rendered.username, config.usernameBold, config, renderer, textScale);
+            for (int line = 0; line < rendered.lines.size(); line++) {
+                String prefix = line == 0 ? ": " : "";
+                int lineX = line == 0 ? contentX : nameX;
+                drawText(prefix + rendered.lines.get(line), lineX, y, foreground,
+                        config.messageBold, config, renderer, textScale);
+                y += lineAdvance;
+            }
         }
-        if (rendered == 0) {
+        if (visibleMessages.isEmpty()) {
             drawText("Ожидание сообщений...", 9, y, 0xFF9AA8BA, false, config, renderer, textScale);
         }
         GL11.glPopMatrix();
         GL11.glPopAttrib();
+    }
+
+    private static List<String> wrap(String text, int firstLineWidth, int subsequentLineWidth, boolean bold,
+                                     StreamChatConfig config, TextRenderer renderer, float scale) {
+        List<String> lines = new ArrayList<String>();
+        String[] paragraphs = text.split("\\n", -1);
+        boolean firstLine = true;
+        for (String paragraph : paragraphs) {
+            if (paragraph.isEmpty()) {
+                lines.add("");
+                firstLine = false;
+                continue;
+            }
+            int start = 0;
+            while (start < paragraph.length()) {
+                int maxWidth = firstLine ? firstLineWidth : subsequentLineWidth;
+                int end = start;
+                int lastSpace = -1;
+                while (end < paragraph.length()) {
+                    int codePoint = paragraph.codePointAt(end);
+                    int next = end + Character.charCount(codePoint);
+                    if (textWidth(paragraph.substring(start, next), bold, config, renderer, scale) > maxWidth
+                            && end > start) {
+                        break;
+                    }
+                    end = next;
+                    if (Character.isWhitespace(codePoint)) {
+                        lastSpace = end;
+                    }
+                }
+                int lineEnd = end;
+                int nextStart = end;
+                if (end < paragraph.length() && lastSpace > start) {
+                    lineEnd = lastSpace;
+                    nextStart = lastSpace;
+                    while (nextStart < paragraph.length()
+                            && Character.isWhitespace(paragraph.charAt(nextStart))) {
+                        nextStart++;
+                    }
+                }
+                if (nextStart <= start) {
+                    nextStart = start + Character.charCount(paragraph.codePointAt(start));
+                    lineEnd = nextStart;
+                }
+                lines.add(paragraph.substring(start, lineEnd).trim());
+                start = nextStart;
+                firstLine = false;
+            }
+        }
+        return lines.isEmpty() ? new ArrayList<String>(java.util.Collections.singletonList("")) : lines;
+    }
+
+    private static final class RenderedMessage {
+        private final ChatMessage message;
+        private final String username;
+        private final List<String> lines;
+        private final int fade;
+
+        private RenderedMessage(ChatMessage message, String username, List<String> lines, int fade) {
+            this.message = message;
+            this.username = username;
+            this.lines = lines;
+            this.fade = fade;
+        }
     }
 
     private static String trim(String text, float maxWidth, boolean customFont, boolean bold,
@@ -120,7 +235,7 @@ public final class StreamChatHud {
         String ellipsis = "...";
         int end = text.length();
         while (end > 0 && width(text.substring(0, end) + ellipsis, customFont, bold, renderer) * textScale > maxWidth) {
-            end--;
+            end = text.offsetByCodePoints(end, -1);
         }
         return text.substring(0, end) + ellipsis;
     }
@@ -153,13 +268,33 @@ public final class StreamChatHud {
 
     public static void drawPreviewText(String text, int x, int y, int color, boolean bold) {
         StreamChatConfig config = StreamChatMod.CONFIG;
-        if (config != null) {
+        Minecraft client = Minecraft.getInstance();
+        if (config != null && client != null && client.textRenderer != null) {
             float scale = config.fontScalePercent / 100.0F;
-            TextRenderer renderer = Minecraft.getInstance().textRenderer;
+            TextRenderer renderer = client.textRenderer;
             int previewWidth = Math.max(1, Math.min(320, config.hudWidth) - 16);
             String visible = trim(text, previewWidth, config.customFont, bold, renderer, scale);
             drawText(visible, x, y, color, bold, config, renderer, scale);
         }
+    }
+
+    public static void clampHudPosition(int screenWidth, int screenHeight) {
+        StreamChatConfig config = StreamChatMod.CONFIG;
+        if (config == null || screenWidth <= 0 || screenHeight <= 0) {
+            return;
+        }
+        float scale = Float.isNaN(config.hudScale) || Float.isInfinite(config.hudScale)
+                ? 1.0F : Math.max(0.6F, Math.min(1.8F, config.hudScale));
+        float textScale = Math.max(0.5F, Math.min(2.5F, config.fontScalePercent / 100.0F));
+        int width = Math.min(Math.max(1, Math.min(600, config.hudWidth)),
+                Math.max(1, (int) (screenWidth / scale)));
+        int lineAdvance = Math.max(9, Math.round(12.0F * textScale))
+                + Math.max(0, Math.min(10, config.lineSpacing)) + 5;
+        int estimatedHeight = Math.max(HEADER_HEIGHT, Math.round(16.0F * textScale) + 7)
+                + Math.max(1, Math.min(25, config.messageLimit)) * lineAdvance + 9;
+        int hudHeight = Math.min(estimatedHeight, Math.max(1, (int) (screenHeight / scale)));
+        config.hudX = Math.max(0, Math.min(config.hudX, screenWidth - Math.round(width * scale)));
+        config.hudY = Math.max(0, Math.min(config.hudY, screenHeight - Math.round(hudHeight * scale)));
     }
 
     private static String connectionSummary() {
