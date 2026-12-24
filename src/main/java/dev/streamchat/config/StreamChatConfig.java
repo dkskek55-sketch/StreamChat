@@ -49,6 +49,8 @@ public final class StreamChatConfig {
     public boolean customFont;
     public boolean usernameBold;
     public boolean messageBold;
+    public boolean chromaNeon;
+    public boolean mergeRepeatedMessages = true;
     public int backgroundColorCustom = 0xFF080B12;
     public int neonColor = 0xFF00F2EA;
 
@@ -119,6 +121,8 @@ public final class StreamChatConfig {
         customFont = bool(properties, "hud.customFont", customFont);
         usernameBold = bool(properties, "hud.usernameBold", usernameBold);
         messageBold = bool(properties, "hud.messageBold", messageBold);
+        chromaNeon = bool(properties, "hud.chromaNeon", chromaNeon);
+        mergeRepeatedMessages = bool(properties, "hud.mergeRepeatedMessages", mergeRepeatedMessages);
         int legacyColor = storedPreset < 2 ? COLORS[storedPreset] :
                 storedPreset == 2 ? COLORS[3] : customColor;
         int legacyAccent = storedPreset < 2 ? ACCENTS[storedPreset] :
@@ -160,6 +164,8 @@ public final class StreamChatConfig {
         properties.setProperty("hud.customFont", Boolean.toString(customFont));
         properties.setProperty("hud.usernameBold", Boolean.toString(usernameBold));
         properties.setProperty("hud.messageBold", Boolean.toString(messageBold));
+        properties.setProperty("hud.chromaNeon", Boolean.toString(chromaNeon));
+        properties.setProperty("hud.mergeRepeatedMessages", Boolean.toString(mergeRepeatedMessages));
         properties.setProperty("hud.backgroundColor", Integer.toString(backgroundColorCustom));
         properties.setProperty("hud.neonColor", Integer.toString(neonColor));
         try (OutputStreamWriter writer = new OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8)) {

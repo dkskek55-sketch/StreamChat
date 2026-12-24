@@ -10,10 +10,12 @@ import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
+import java.util.Locale;
 
 public final class StreamChatManager implements AutoCloseable {
     private static final int MAX_MESSAGES = 300;
     private final Deque<ChatMessage> messages = new ConcurrentLinkedDeque<ChatMessage>();
+    private volatile ChatMessage pinnedMessage;
     private final ExecutorService workers = Executors.newCachedThreadPool(new ThreadFactory() {
         private int threadNumber;
 
@@ -116,18 +118,54 @@ public final class StreamChatManager implements AutoCloseable {
         return connections.get(platform) == connection;
     }
 
-    public void addMessage(ChatPlatform platform, String username, String text) {
+    public synchronized void addMessage(ChatPlatform platform, String username, String text) {
         if (text == null || text.trim().isEmpty()) {
             return;
         }
-        messages.addLast(new ChatMessage(platform, username, text));
+        ChatMessage incoming = new ChatMessage(platform, username, text);
+        if (incoming.text.trim().isEmpty()) {
+            return;
+        }
+        ChatMessage last = messages.peekLast();
+        if (last != null && dev.streamchat.StreamChatMod.CONFIG != null
+                && dev.streamchat.StreamChatMod.CONFIG.mergeRepeatedMessages
+                && normalize(last.text).equals(normalize(incoming.text))) {
+            last.repeat();
+            return;
+        }
+        messages.addLast(incoming);
         while (messages.size() > MAX_MESSAGES) {
             messages.pollFirst();
         }
     }
 
-    public List<ChatMessage> messages() {
+    private static String normalize(String text) {
+        return text.replaceAll("(?U)\\s+", "").toLowerCase(Locale.ROOT);
+    }
+
+    public synchronized List<ChatMessage> messages() {
         return new ArrayList<ChatMessage>(messages);
+    }
+
+    public ChatMessage pinnedMessage() {
+        return pinnedMessage;
+    }
+
+    public synchronized boolean togglePinned(ChatMessage message) {
+        if (message == null || (message != pinnedMessage && !messages.contains(message))) {
+            return false;
+        }
+        pinnedMessage = pinnedMessage == message ? null : message;
+        return true;
+    }
+
+    public synchronized boolean containsMessage(ChatMessage message) {
+        return message != null && (message == pinnedMessage || messages.contains(message));
+    }
+
+    public synchronized void clearMessages() {
+        messages.clear();
+        pinnedMessage = null;
     }
 
     public ExecutorService workers() {

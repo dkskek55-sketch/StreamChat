@@ -5,6 +5,9 @@ public final class ChatMessage {
     public final String username;
     public final String text;
     public final long receivedAt;
+    public final long spawnTime;
+    public volatile long lastReceivedAt;
+    public volatile int repeats = 1;
 
     public ChatMessage(ChatPlatform platform, String username, String text) {
         if (platform == null) {
@@ -14,6 +17,13 @@ public final class ChatMessage {
         this.username = clean(username, 32, false);
         this.text = clean(text, 300, true);
         this.receivedAt = System.currentTimeMillis();
+        this.spawnTime = receivedAt;
+        this.lastReceivedAt = receivedAt;
+    }
+
+    public void repeat() {
+        repeats++;
+        lastReceivedAt = System.currentTimeMillis();
     }
 
     private static String clean(String value, int maxLength, boolean preserveNewlines) {

@@ -15,38 +15,48 @@ import org.lwjgl.BufferUtils;
 import java.awt.Font;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
+import java.awt.Toolkit;
 import java.awt.image.BufferedImage;
 import java.awt.font.FontRenderContext;
 import java.awt.geom.AffineTransform;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.awt.datatransfer.StringSelection;
 
 public final class StreamChatHud {
     private static final int HEADER_HEIGHT = 23;
     private static final FontRenderContext FONT_CONTEXT = new FontRenderContext(new AffineTransform(), true, true);
     private static final Map<String, FontTexture> FONT_CACHE = new LinkedHashMap<String, FontTexture>(160, 0.75F, true);
+    private static volatile List<ClickTarget> clickTargets = Collections.emptyList();
+    private static volatile int renderedHudX;
+    private static volatile int renderedHudY;
+    private static volatile float renderedHudScale = 1.0F;
 
     private StreamChatHud() {
     }
 
     public static void render() {
         if (StreamChatMod.INSTANCE == null || StreamChatMod.CONFIG == null || StreamChatMod.CHAT == null) {
+            clickTargets = Collections.emptyList();
             return;
         }
         Minecraft client = Minecraft.getInstance();
         if (client == null || client.player == null || client.world == null || client.textRenderer == null) {
+            clickTargets = Collections.emptyList();
             return;
         }
         StreamChatConfig config = StreamChatMod.CONFIG;
         if (!config.hudEnabled) {
+            clickTargets = Collections.emptyList();
             return;
         }
         List<ChatMessage> allMessages = StreamChatMod.CHAT.messages();
-        long now = System.currentTimeMillis() / 1000L;
+        long now = System.currentTimeMillis();
         int limit = Math.max(3, Math.min(25, config.messageLimit));
         float textScale = Math.max(0.5F, Math.min(2.5F, config.fontScalePercent / 100.0F));
         int lineSpacing = Math.max(0, Math.min(10, config.lineSpacing));
@@ -63,7 +73,7 @@ public final class StreamChatHud {
         int lineAdvance = lineHeight + 5;
         int maxLineCount = Math.max(1,
                 (int) (screenHeight / scale - headerHeight - 9) / lineAdvance);
-        int accent = config.accentColor();
+        int accent = neonColor(config);
         int glowAlpha = Math.min(190, config.highlight * 2);
         TextRenderer renderer = client.textRenderer;
         List<RenderedMessage> visibleMessages = new ArrayList<RenderedMessage>();
@@ -73,14 +83,31 @@ public final class StreamChatHud {
         int separatorWidth = textWidth(": ", config.messageBold, config, renderer, textScale);
         int nameLimit = Math.max(1, availableWidth - separatorWidth);
         int continuationWidth = availableWidth;
-        for (int index = allMessages.size() - 1;
-             index >= 0 && renderedMessages < limit && remainingLines > 0; index--) {
+        ChatMessage pinned = StreamChatMod.CHAT.pinnedMessage();
+        List<ChatMessage> displayOrder = new ArrayList<ChatMessage>(allMessages.size() + 1);
+        if (pinned != null) {
+            displayOrder.add(pinned);
+        }
+        for (int index = allMessages.size() - 1; index >= 0; index--) {
             ChatMessage message = allMessages.get(index);
-            long age = Math.max(0L, now - message.receivedAt / 1000L);
-            if (age >= fadeSeconds) {
+            if (message != pinned) {
+                displayOrder.add(message);
+            }
+        }
+        for (ChatMessage message : displayOrder) {
+            if (renderedMessages >= limit || remainingLines <= 0) {
+                break;
+            }
+            boolean isPinned = message == pinned;
+            long lifeRemaining = fadeSeconds * 1000L - Math.max(0L, now - message.lastReceivedAt);
+            if (!isPinned && lifeRemaining <= 0L) {
                 continue;
             }
-            int fade = Math.max(40, 255 - (int) (age * 210L / fadeSeconds));
+            long spawnAge = Math.max(0L, now - message.spawnTime);
+            int fadeIn = (int) Math.min(255L, spawnAge * 255L / 250L);
+            int fadeOut = isPinned ? 255 : (int) Math.max(0L, Math.min(255L,
+                    lifeRemaining * 255L / Math.max(1L, fadeSeconds * 1000L)));
+            int fade = Math.min(fadeIn, fadeOut);
             String username = trim(message.username, nameLimit, config.customFont,
                     config.usernameBold, renderer, textScale);
             int usernameWidth = textWidth(username, config.usernameBold, config, renderer, textScale);
@@ -95,7 +122,8 @@ public final class StreamChatHud {
                 lines.set(finalIndex, trim(lines.get(finalIndex) + "...", finalLineWidth,
                         config.customFont, config.messageBold, renderer, textScale));
             }
-            visibleMessages.add(new RenderedMessage(message, username, lines, fade));
+            visibleMessages.add(new RenderedMessage(message, username, lines, fade,
+                    (int) Math.round((1.0F - fadeIn / 255.0F) * 18.0F), isPinned));
             remainingLines -= lines.size();
             renderedMessages++;
         }
@@ -110,6 +138,10 @@ public final class StreamChatHud {
                 screenHeight - Math.round(panelHeight * scale)));
         config.hudX = hudX;
         config.hudY = hudY;
+        renderedHudX = hudX;
+        renderedHudY = hudY;
+        renderedHudScale = scale;
+        List<ClickTarget> newTargets = new ArrayList<ClickTarget>();
         GL11.glPushAttrib(GL11.GL_ENABLE_BIT | GL11.GL_COLOR_BUFFER_BIT | GL11.GL_CURRENT_BIT
                 | GL11.GL_LINE_BIT | GL11.GL_HINT_BIT | GL11.GL_TEXTURE_BIT);
         GL11.glPushMatrix();
@@ -140,6 +172,17 @@ public final class StreamChatHud {
             ChatMessage message = rendered.message;
             int foreground = (rendered.fade << 24) | 0x00FFFFFF;
             int badgeColor = (rendered.fade << 24) | (message.platform.color & 0x00FFFFFF);
+            int messageStartY = y;
+            int messageHeight = rendered.lines.size() * lineAdvance;
+            GL11.glPushMatrix();
+            GL11.glTranslatef(-rendered.slide, 0.0F, 0.0F);
+            if (rendered.pinned) {
+                GlassRenderer.drawGlow(5, messageStartY - 2, width - 10, messageHeight + 2,
+                        Math.max(2.0F, radius - 4.0F),
+                        GlassRenderer.withAlpha(accent, 125 * rendered.fade / 255));
+                GlassRenderer.drawRoundedRect(7, messageStartY - 1, width - 14, messageHeight,
+                        Math.max(2.0F, radius - 5.0F), GlassRenderer.withAlpha(accent, 24));
+            }
             GlassRenderer.drawRoundedRect(8, y - 1, 29, 12, 5,
                     (rendered.fade * 46 / 255 << 24) | (message.platform.color & 0x00FFFFFF));
             renderer.drawWithShadow(message.platform.badge, 10, y + 1, badgeColor);
@@ -155,12 +198,101 @@ public final class StreamChatHud {
                         config.messageBold, config, renderer, textScale);
                 y += lineAdvance;
             }
+            if (message.repeats > 1 && !rendered.lines.isEmpty()) {
+                String repeatLabel = "x" + message.repeats;
+                int lastLine = rendered.lines.size() - 1;
+                int badgeX;
+                if (lastLine == 0) {
+                    badgeX = contentX + textWidth(": " + rendered.lines.get(lastLine),
+                            config.messageBold, config, renderer, textScale) + 4;
+                } else {
+                    badgeX = nameX + textWidth(rendered.lines.get(lastLine),
+                            config.messageBold, config, renderer, textScale) + 4;
+                }
+                int badgeWidth = textWidth(repeatLabel, true, config, renderer, textScale) + 8;
+                badgeX = Math.max(8, Math.min(width - badgeWidth - 8, badgeX));
+                int badgeY = messageStartY + lastLine * lineAdvance;
+                GlassRenderer.drawRoundedRect(badgeX, badgeY, badgeWidth, 11, 5,
+                        GlassRenderer.withAlpha(accent, rendered.fade * 90 / 255));
+                drawText(repeatLabel, badgeX + 4, badgeY + 1,
+                        GlassRenderer.withAlpha(accent, rendered.fade), true, config, renderer, textScale);
+            }
+            newTargets.add(new ClickTarget(message, 6 - rendered.slide, width - 6 - rendered.slide,
+                    messageStartY - 1, y - lineAdvance + 12));
+            GL11.glPopMatrix();
         }
         if (visibleMessages.isEmpty()) {
             drawText("Ожидание сообщений...", 9, y, 0xFF9AA8BA, false, config, renderer, textScale);
         }
         GL11.glPopMatrix();
         GL11.glPopAttrib();
+        clickTargets = Collections.unmodifiableList(newTargets);
+    }
+
+    private static int neonColor(StreamChatConfig config) {
+        if (!config.chromaNeon) {
+            return config.accentColor();
+        }
+        float hue = (System.currentTimeMillis() % 6000L) / 6000.0F;
+        return java.awt.Color.HSBtoRGB(hue, 0.86F, 1.0F) | 0xFF000000;
+    }
+
+    public static boolean handleMouseClick(int mouseX, int mouseY, int button, boolean allowCopy) {
+        if (StreamChatMod.CHAT == null || StreamChatMod.CONFIG == null || !StreamChatMod.CONFIG.hudEnabled
+                || (button != 0 && (button != 1 || !allowCopy))) {
+            return false;
+        }
+        float scale = renderedHudScale;
+        if (scale <= 0.0F) {
+            return false;
+        }
+        float localX = (mouseX - renderedHudX) / scale;
+        float localY = (mouseY - renderedHudY) / scale;
+        List<ClickTarget> targets = clickTargets;
+        for (int index = targets.size() - 1; index >= 0; index--) {
+            ClickTarget target = targets.get(index);
+            if (localX < target.left || localX > target.right
+                    || localY < target.top || localY > target.bottom) {
+                continue;
+            }
+            if (!StreamChatMod.CHAT.containsMessage(target.message)) {
+                return false;
+            }
+            if (button == 0) {
+                StreamChatMod.CHAT.togglePinned(target.message);
+                return true;
+            }
+            String username = target.message.username;
+            if (username == null || username.trim().isEmpty()) {
+                return true;
+            }
+            try {
+                Toolkit.getDefaultToolkit().getSystemClipboard().setContents(
+                        new StringSelection(username), null);
+                StreamChatMod.sendGameMessage("\u00a7a[StreamChat] Ник " + username + " скопирован");
+            } catch (RuntimeException exception) {
+                StreamChatMod.LOGGER.warn("Unable to copy viewer name to clipboard", exception);
+                StreamChatMod.sendGameMessage("\u00a7c[StreamChat] Не удалось скопировать ник");
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private static final class ClickTarget {
+        private final ChatMessage message;
+        private final float left;
+        private final float right;
+        private final float top;
+        private final float bottom;
+
+        private ClickTarget(ChatMessage message, float left, float right, float top, float bottom) {
+            this.message = message;
+            this.left = left;
+            this.right = right;
+            this.top = top;
+            this.bottom = bottom;
+        }
     }
 
     private static List<String> wrap(String text, int firstLineWidth, int subsequentLineWidth, boolean bold,
@@ -218,12 +350,17 @@ public final class StreamChatHud {
         private final String username;
         private final List<String> lines;
         private final int fade;
+        private final int slide;
+        private final boolean pinned;
 
-        private RenderedMessage(ChatMessage message, String username, List<String> lines, int fade) {
+        private RenderedMessage(ChatMessage message, String username, List<String> lines, int fade,
+                                int slide, boolean pinned) {
             this.message = message;
             this.username = username;
             this.lines = lines;
             this.fade = fade;
+            this.slide = slide;
+            this.pinned = pinned;
         }
     }
 

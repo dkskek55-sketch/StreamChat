@@ -15,7 +15,7 @@ import java.awt.datatransfer.DataFlavor;
 
 public final class StreamChatScreen extends Screen {
     private static final int PANEL_WIDTH = 540;
-    private static final int PANEL_HEIGHT = 430;
+    private static final int PANEL_HEIGHT = 470;
     private static final int MAX_CHANNEL_LENGTH = 256;
     private static final int PLATFORM_FIELD_X = 112;
     private static final int PLATFORM_FIELD_WIDTH = 186;
@@ -71,6 +71,14 @@ public final class StreamChatScreen extends Screen {
         syncHex();
     }
 
+    private static int neonAccent() {
+        if (!StreamChatMod.CONFIG.chromaNeon) {
+            return StreamChatMod.CONFIG.accentColor();
+        }
+        float hue = (System.currentTimeMillis() % 6000L) / 6000.0F;
+        return Color.HSBtoRGB(hue, 0.86F, 1.0F) | 0xFF000000;
+    }
+
     @Override
     public void render(int mouseX, int mouseY, float delta) {
         this.mouseX = mouseX;
@@ -78,7 +86,7 @@ public final class StreamChatScreen extends Screen {
         fill(0, 0, width, height, 0xA5090D16);
         int left = Math.max(12, (width - PANEL_WIDTH) / 2);
         int top = Math.max(10, (height - PANEL_HEIGHT) / 2);
-        int accent = StreamChatMod.CONFIG.accentColor();
+        int accent = neonAccent();
 
         GlassRenderer.drawGlow(left, top, PANEL_WIDTH, PANEL_HEIGHT, 14, accent);
         GlassRenderer.drawRoundedRect(left, top, PANEL_WIDTH, PANEL_HEIGHT, 14, 0xE50B111B);
@@ -99,7 +107,7 @@ public final class StreamChatScreen extends Screen {
         } else {
             drawTextSettings(left, top, accent);
         }
-        drawPreview(left + 18, top + 355, accent);
+        drawPreview(left + 18, top + 382, accent);
         drawButton(width - 96, 12, 82, 26, "ГОТОВО", accent, accent);
     }
 
@@ -178,6 +186,9 @@ public final class StreamChatScreen extends Screen {
                     StreamChatMod.CONFIG.colorPreset == index ? PRESET_BACKGROUNDS[index] : 0xFF202B39,
                     PRESET_ACCENTS[index]);
         }
+        drawButton(left + 374, top + 187, 145, 21,
+                "RGB-ПЕРЕЛИВ: " + (StreamChatMod.CONFIG.chromaNeon ? "ON" : "OFF"),
+                StreamChatMod.CONFIG.chromaNeon ? accent : 0xFF202B39, accent);
         drawLabeledSlider(left + 220, top + 212, 298, "ПРОЗРАЧНОСТЬ ФОНА",
                 StreamChatMod.CONFIG.backgroundAlpha + "%", StreamChatMod.CONFIG.backgroundAlpha, Slider.ALPHA, accent);
         drawLabeledSlider(left + 220, top + 252, 298, "ИНТЕНСИВНОСТЬ НЕОНА",
@@ -216,6 +227,10 @@ public final class StreamChatScreen extends Screen {
                 waitingForKey ? "НАЖМИТЕ КЛАВИШУ" :
                         "КЛАВИША " + Keyboard.getKeyName(StreamChatMod.CONFIG.openSettingsKey),
                 waitingForKey ? accent : 0xFF202B39, accent);
+        drawButton(left + 365, top + 324, 155, 25,
+                "СКЛЕЙКА xN: " + (StreamChatMod.CONFIG.mergeRepeatedMessages ? "ON" : "OFF"),
+                StreamChatMod.CONFIG.mergeRepeatedMessages ? accent : 0xFF202B39, accent);
+        drawButton(left + 18, top + 352, 155, 23, "ОЧИСТИТЬ ЧАТ", 0xFF293443, accent);
     }
 
     private void drawPreview(int x, int y, int accent) {
@@ -434,6 +449,10 @@ public final class StreamChatScreen extends Screen {
         }
         int left = Math.max(12, (width - PANEL_WIDTH) / 2);
         int top = Math.max(10, (height - PANEL_HEIGHT) / 2);
+        if (!inside(mouseX, mouseY, left, top, PANEL_WIDTH, PANEL_HEIGHT)
+                && StreamChatHud.handleMouseClick(mouseX, mouseY, button, false)) {
+            return;
+        }
         focusedInput = -1;
         hexFocused = false;
         int tabX = left + 14;
@@ -451,7 +470,7 @@ public final class StreamChatScreen extends Screen {
             return;
         }
         int previewHeight = previewHeight();
-        if (inside(mouseX, mouseY, left + 18, top + 355, Math.min(320, StreamChatMod.CONFIG.hudWidth), previewHeight)) {
+        if (inside(mouseX, mouseY, left + 18, top + 382, Math.min(320, StreamChatMod.CONFIG.hudWidth), previewHeight)) {
             draggingPreview = true;
             lastDragX = mouseX;
             lastDragY = mouseY;
@@ -510,7 +529,9 @@ public final class StreamChatScreen extends Screen {
             syncHex();
         } else if (inside(mouseX, mouseY, left + 220, top + 158, 145, 27)) {
             hexFocused = true;
-        } else if (inside(mouseX, mouseY, left + 220, top + 229, 145, 8)) {
+        } else if (inside(mouseX, mouseY, left + 374, top + 187, 145, 21)) {
+            StreamChatMod.CONFIG.chromaNeon = !StreamChatMod.CONFIG.chromaNeon;
+        } else if (inside(mouseX, mouseY, left + 220, top + 229, 298, 8)) {
             startSlider(mouseX, left + 220, 298, Slider.ALPHA);
         } else if (inside(mouseX, mouseY, left + 220, top + 269, 298, 8)) {
             startSlider(mouseX, left + 220, 298, Slider.HIGHLIGHT);
@@ -551,6 +572,10 @@ public final class StreamChatScreen extends Screen {
             StreamChatMod.CONFIG.hudEnabled = !StreamChatMod.CONFIG.hudEnabled;
         } else if (inside(mouseX, mouseY, left + 136, top + 324, 220, 25)) {
             waitingForKey = true;
+        } else if (inside(mouseX, mouseY, left + 365, top + 324, 155, 25)) {
+            StreamChatMod.CONFIG.mergeRepeatedMessages = !StreamChatMod.CONFIG.mergeRepeatedMessages;
+        } else if (inside(mouseX, mouseY, left + 18, top + 352, 155, 23)) {
+            StreamChatMod.CHAT.clearMessages();
         }
     }
 
