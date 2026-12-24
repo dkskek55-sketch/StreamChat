@@ -15,6 +15,13 @@ import java.awt.datatransfer.DataFlavor;
 public final class StreamChatScreen extends Screen {
     private static final int PANEL_WIDTH = 540;
     private static final int PANEL_HEIGHT = 430;
+    private static final int MAX_CHANNEL_LENGTH = 256;
+    private static final int PLATFORM_FIELD_X = 112;
+    private static final int PLATFORM_FIELD_WIDTH = 186;
+    private static final int PLATFORM_PASTE_X = 302;
+    private static final int PLATFORM_PASTE_WIDTH = 60;
+    private static final int PLATFORM_TOGGLE_X = 365;
+    private static final int PLATFORM_CONNECT_X = 425;
     private static final String[] PRESETS = {
             "ЧЕРНЫЙ НЕОН", "ТЕМНО-СИНИЙ", "КИБЕР-ФИОЛЕТ", "РУБИН",
             "ИЗУМРУД", "ПРОЗРАЧНОЕ СТЕКЛО", "СВОЙ"
@@ -55,7 +62,9 @@ public final class StreamChatScreen extends Screen {
 
     public StreamChatScreen() {
         for (ChatPlatform platform : ChatPlatform.values()) {
-            inputs[platform.ordinal()] = StreamChatMod.CONFIG.channel(platform);
+            String channel = StreamChatMod.CONFIG.channel(platform);
+            inputs[platform.ordinal()] = channel.length() > MAX_CHANNEL_LENGTH
+                    ? channel.substring(0, MAX_CHANNEL_LENGTH) : channel;
         }
         syncColorToHsv();
         syncHex();
@@ -119,15 +128,18 @@ public final class StreamChatScreen extends Screen {
             }
             textRenderer.drawWithShadow(platform.badge, left + 22, y + 10, platform.color);
             textRenderer.drawWithShadow(platform.name(), left + 22, y + 25, 0xFFE3EAF5);
-            int fieldX = left + 112;
-            drawField(fieldX, y + 8, 240, 27, focusedInput == platform.ordinal(), accent);
+            int fieldX = left + PLATFORM_FIELD_X;
+            boolean focused = focusedInput == platform.ordinal();
+            drawField(fieldX, y + 8, PLATFORM_FIELD_WIDTH, 27, focused, accent);
             String value = inputs[platform.ordinal()];
             String shown = value.isEmpty() ? "Канал / ссылка..." :
-                    value.length() > 35 ? value.substring(value.length() - 35) : value;
-            textRenderer.drawWithShadow(shown + (focusedInput == platform.ordinal() ? "_" : ""),
+                    textRenderer.trim(value, focused ? 164 : 170);
+            textRenderer.drawWithShadow(shown + (focused ? "_" : ""),
                     fieldX + 8, y + 17, value.isEmpty() ? 0xFF8997A9 : 0xFFEAF2FC);
-            drawToggle(left + 365, y + 12, enabled, platform.color);
-            drawButton(left + 425, y + 10, 98, 29, connected ? "ОТКЛЮЧИТЬ" : "ПОДКЛЮЧИТЬ",
+            drawButton(left + PLATFORM_PASTE_X, y + 8, PLATFORM_PASTE_WIDTH, 27,
+                    "ВСТАВИТЬ", 0xFF202B39, accent);
+            drawToggle(left + PLATFORM_TOGGLE_X, y + 12, enabled, platform.color);
+            drawButton(left + PLATFORM_CONNECT_X, y + 10, 98, 29, connected ? "ОТКЛЮЧИТЬ" : "ПОДКЛЮЧИТЬ",
                     connected ? 0xFF293443 : platform.color, connected ? 0xFF8997A9 : platform.secondaryColor);
             textRenderer.drawWithShadow(StreamChatMod.CHAT.status(platform), fieldX + 3, y + 39, 0xFF9EADBF);
         }
@@ -454,21 +466,23 @@ public final class StreamChatScreen extends Screen {
     private void clickPlatforms(int mouseX, int mouseY, int left, int top) {
         for (ChatPlatform platform : ChatPlatform.values()) {
             int y = top + 128 + platform.ordinal() * 64;
-            if (inside(mouseX, mouseY, left + 112, y + 8, 240, 27)) {
+            if (inside(mouseX, mouseY, left + PLATFORM_FIELD_X, y + 8, PLATFORM_FIELD_WIDTH, 27)) {
                 focusedInput = platform.ordinal();
                 return;
             }
-            if (inside(mouseX, mouseY, left + 365, y + 12, 48, 22)) {
+            if (inside(mouseX, mouseY, left + PLATFORM_PASTE_X, y + 8, PLATFORM_PASTE_WIDTH, 27)) {
+                pasteChannel(platform.ordinal());
+                return;
+            }
+            if (inside(mouseX, mouseY, left + PLATFORM_TOGGLE_X, y + 12, 48, 22)) {
                 StreamChatMod.CONFIG.setEnabled(platform, !StreamChatMod.CONFIG.enabled(platform));
                 return;
             }
-            if (inside(mouseX, mouseY, left + 425, y + 10, 98, 29)) {
+            if (inside(mouseX, mouseY, left + PLATFORM_CONNECT_X, y + 10, 98, 29)) {
                 if (StreamChatMod.CHAT.isConnected(platform)) {
                     StreamChatMod.CHAT.disconnect(platform);
                 } else {
-                    saveInputs();
-                    StreamChatMod.CONFIG.setEnabled(platform, true);
-                    StreamChatMod.CHAT.connect(platform, inputs[platform.ordinal()]);
+                    connectPlatform(platform);
                 }
                 return;
             }
@@ -605,16 +619,49 @@ public final class StreamChatScreen extends Screen {
             return;
         }
         if (focusedInput >= 0) {
-            if (keyCode == Keyboard.KEY_BACK) {
+            boolean controlDown = Keyboard.isKeyDown(Keyboard.KEY_LCONTROL)
+                    || Keyboard.isKeyDown(Keyboard.KEY_RCONTROL);
+            if (controlDown && isPasteKey(typedChar, keyCode)) {
+                pasteChannel(focusedInput);
+                return;
+            } else if (keyCode == Keyboard.KEY_BACK) {
                 String value = inputs[focusedInput];
                 if (!value.isEmpty()) {
                     inputs[focusedInput] = value.substring(0, value.length() - 1);
                 }
-            } else if (typedChar >= 0x20 && typedChar != 0x7F && inputs[focusedInput].length() < 180) {
+            } else if (typedChar >= 0x20 && typedChar != 0x7F
+                    && inputs[focusedInput].length() < MAX_CHANNEL_LENGTH) {
                 inputs[focusedInput] += typedChar;
             }
             saveInputs();
         }
+    }
+
+    private void connectPlatform(ChatPlatform platform) {
+        saveInputs();
+        StreamChatMod.CONFIG.setEnabled(platform, true);
+        StreamChatMod.CHAT.connect(platform, inputs[platform.ordinal()]);
+        StreamChatMod.CONFIG.save();
+    }
+
+    private void pasteChannel(int inputIndex) {
+        focusedInput = inputIndex;
+        try {
+            Object clipboard = Toolkit.getDefaultToolkit().getSystemClipboard().getData(DataFlavor.stringFlavor);
+            if (clipboard instanceof String) {
+                String value = ((String) clipboard).replace("\r", "").replace("\n", "").trim();
+                inputs[inputIndex] = value.length() > MAX_CHANNEL_LENGTH
+                        ? value.substring(0, MAX_CHANNEL_LENGTH) : value;
+                saveInputs();
+            }
+        } catch (Exception exception) {
+            StreamChatMod.LOGGER.warn("Unable to paste channel from clipboard", exception);
+        }
+    }
+
+    private static boolean isPasteKey(char typedChar, int keyCode) {
+        return keyCode == Keyboard.KEY_V || typedChar == 'v' || typedChar == 'V'
+                || typedChar == '\u043c' || typedChar == '\u041c';
     }
 
     private void pasteHex() {
